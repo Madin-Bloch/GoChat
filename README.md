@@ -1,34 +1,146 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# ChatGo
 
-## About Laravel
+ChatGo is a real-time one-to-one chat application built with Laravel for Go v0.1.1, PostgreSQL, React, TypeScript, Inertia, Tailwind CSS, Laravel Echo, Pusher JS, and Reverb.
 
-Laravel for Go is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+## Features
 
-- [Simple, fast routing engine](https://laravel.com/go/docs/routing).
-- Expressive [request validation](https://laravel.com/go/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/go/docs/session) and [cache](https://laravel.com/go/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/go/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/go/docs/migrations).
-- [Robust background job processing](https://laravel.com/go/docs/queues).
-- [Concurrent task management](https://laravel.com/go/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/go/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/go/docs/broadcasting).
-- Modern full-stack frontend integration with [Inertia](https://laravel.com/go/docs/inertia).
+- Session-based registration, login, and logout
+- BCrypt password hashing
+- Private two-user conversations
+- Conversation and message PostgreSQL models
+- Paginated message history
+- Real-time private message broadcasts
+- Participant-only WebSocket channel authorization
+- Search and create private conversations
+- Responsive chat interface
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Stack
 
-## Learning Laravel
+- Laravel for Go v0.1.1
+- PostgreSQL
+- React 19
+- TypeScript
+- Inertia v3
+- Tailwind CSS v4
+- Laravel Echo / Pusher JS
+- Reverb WebSocket server
 
-Laravel for Go has extensive and thorough [documentation](https://laravel.com/go/docs), making it a breeze to get started with the framework. If you're new to Laravel for Go, start with the [installation guide](https://laravel.com/go/docs/installation).
+## Requirements
 
-## Code of Conduct
+- Go 1.27+
+- Node.js 22.18+ or compatible Node 24/26
+- npm
+- PostgreSQL
+- Laravel Go CLI or `laravel` command
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Installation
 
-## Security Vulnerabilities
+```bash
+git clone https://github.com/MadinBloch/Laravel-Go.git
+cd Laravel-Go
+go mod download
+npm install
+cp .env.example .env
+```
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+Configure PostgreSQL:
+
+```ini
+APP_URL=http://localhost:8000
+DATABASE_URL=postgres://postgres:your_password@127.0.0.1:5432/laravelgo
+SESSION_DRIVER=database
+CACHE_STORE=database
+QUEUE_CONNECTION=database
+```
+
+Configure Reverb:
+
+```ini
+BROADCAST_CONNECTION=reverb
+REVERB_APP_ID=chatgo-local
+REVERB_APP_KEY=chatgo-local-key
+REVERB_APP_SECRET=chatgo-local-secret
+REVERB_HOST=localhost
+REVERB_PORT=8080
+REVERB_SCHEME=http
+
+VITE_REVERB_APP_KEY="${REVERB_APP_KEY}"
+VITE_REVERB_HOST="${REVERB_HOST}"
+VITE_REVERB_PORT="${REVERB_PORT}"
+VITE_REVERB_SCHEME="${REVERB_SCHEME}"
+```
+
+Run migrations:
+
+```bash
+go run . migrate
+```
+
+## Run the application
+
+Terminal 1:
+
+```bash
+npm run dev
+```
+
+Terminal 2:
+
+```bash
+laravel reverb:start --debug
+```
+
+Open `http://localhost:8000`.
+
+## Test private chat
+
+1. Register User A.
+2. Open an incognito window and register User B.
+3. Click **New chat** in User A's dashboard.
+4. Search for User B and open the conversation.
+5. Repeat in User B's browser/session.
+6. Send a message from either session.
+
+## API routes
+
+```text
+GET  /api/users?q=name-or-email
+GET  /api/conversations
+POST /api/conversations
+GET  /api/conversations/{conversation}
+GET  /api/conversations/{conversation}/messages?page=1
+POST /api/conversations/{conversation}/messages
+POST /broadcasting/auth
+```
+
+## Realtime channel
+
+Each private conversation subscribes to:
+
+```text
+conversations.{conversation_id}
+```
+
+Laravel Echo authorizes the private channel through `/broadcasting/auth`. Only the two conversation participants may subscribe.
+
+Broadcast event:
+
+```text
+.message.created
+```
+
+## Verification
+
+```bash
+go test ./...
+go vet ./...
+npm run types:check
+npm run check
+npm run build
+```
+
+For complete setup, database, API, WebSocket, troubleshooting, and testing details, see [CHATGO.md](CHATGO.md).
 
 ## License
 
-Laravel for Go is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+MIT
