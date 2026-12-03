@@ -33,8 +33,9 @@ func Options() laravel.Options {
 			m.Web.Append(auth.Session[models.User]{})
 
 			m.Web.Append(inertia.Middleware{
-				Share:     share,
-				ErrorPage: "Error",
+				Share:          share,
+				ErrorPage:      "Error",
+				EncryptHistory: true,
 			})
 		},
 		Views: resources.Views,
@@ -54,8 +55,22 @@ func Options() laravel.Options {
 }
 
 func share(r *web.Request) (inertia.Props, error) {
-	return inertia.Props{
+	props := inertia.Props{
 		"name":   config.From(r).App.Name,
 		"status": r.Session().Get("status"),
-	}, nil
+	}
+
+	if user := models.CurrentUser(r); user != nil {
+		props["auth"] = map[string]any{
+			"user": map[string]any{
+				"id":    user.ID,
+				"name":  user.Name,
+				"email": user.Email,
+			},
+		}
+	} else {
+		props["auth"] = map[string]any{"user": nil}
+	}
+
+	return props, nil
 }
