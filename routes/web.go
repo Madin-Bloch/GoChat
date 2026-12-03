@@ -8,9 +8,11 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/handlers/conversations"
 	"app/handlers/dashboard"
 	"app/handlers/registrations"
 	"app/handlers/sessions"
+	"app/handlers/users"
 	"app/handlers/welcome"
 )
 
@@ -27,6 +29,16 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Get("/dashboard", dashboard.Show).Name("dashboard")
 		route.Post("/logout", sessions.Destroy).Name("logout")
+
+		route.Prefix("/api/conversations").JSON().Group(func(route *routing.Router) {
+			route.Get("", conversations.Index).Name("conversations.index")
+			route.Post("", conversations.Store).Name("conversations.store")
+			route.Get("/{conversation}", conversations.Show).Name("conversations.show")
+			route.Post("/{conversation}/messages", conversations.MessageStore).Name("conversation-messages.store")
+			route.Get("/{conversation}/messages", conversations.MessageIndex).Name("conversation-messages.index")
+		})
+
+		route.Get("/api/users", users.Index).Name("users.index")
 	})
 
 	route.Fallback(func(*web.Request) *web.Response {

@@ -1,12 +1,27 @@
 package routes
 
 import (
+	"go.laravel.com/model"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
+
+	"app/models"
 )
 
 func Channels(channel *routing.Channels) {
-	channel.Private("example-channel", func(r *web.Request) (bool, error) {
-		return true, nil
-	})
+	channel.Private("conversations.{conversation}", authorizeConversation)
+}
+
+func authorizeConversation(r *web.Request) (bool, error) {
+	user := r.User[models.User]()
+	if user == nil {
+		return false, nil
+	}
+
+	conversation, err := model.FromRoute[models.Conversation](r, "conversation")
+	if err != nil {
+		return false, err
+	}
+
+	return conversation.ParticipantOneID == user.ID || conversation.ParticipantTwoID == user.ID, nil
 }
