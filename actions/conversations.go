@@ -70,6 +70,57 @@ func UnreadCountForUser(ctx context.Context, conversationID, userID int64) (int6
 	return count, nil
 }
 
+func DecrementUnreadCountForUser(ctx context.Context, conversationID, userID int64) (int64, bool, error) {
+	now := date.Now(ctx)
+	affected, err := db.Table("conversation_unread_counts").
+		WhereEq("conversation_id", conversationID).
+		WhereEq("user_id", userID).
+		WhereGt("unread_count", 0).
+		Update(ctx, db.Values{
+			"unread_count": db.Raw("unread_count - 1"),
+			"updated_at":   now,
+		})
+	if err != nil {
+		return 0, false, err
+	}
+	if affected == 0 {
+		return 0, false, nil
+	}
+
+	unreadCount, err := UnreadCountForUser(ctx, conversationID, userID)
+	if err != nil {
+		return 0, false, err
+	}
+
+	return unreadCount, true, nil
+}
+
+type hiddenMessageRow struct {
+	MessageID int64 `db:"message_id"`
+}
+
+func HiddenMessageIDsForUser(ctx context.Context, userID int64, messageIDs []int64) (map[int64]bool, error) {
+	hidden := make(map[int64]bool)
+	if len(messageIDs) == 0 {
+		return hidden, nil
+	}
+
+	rows, err := db.Table("message_deletions").
+		Select("message_id").
+		WhereEq("user_id", userID).
+		WhereIn("message_id", messageIDs).
+		Get[hiddenMessageRow](ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	for i := range rows {
+		hidden[rows[i].MessageID] = true
+	}
+
+	return hidden, nil
+}
+
 func MarkConversationAsRead(ctx context.Context, conversationID, userID int64) error {
 	return db.Transaction(ctx, func(ctx context.Context) error {
 		now := date.Now(ctx)
@@ -100,6 +151,7 @@ func MarkConversationAsRead(ctx context.Context, conversationID, userID int64) e
 			WhereEq("conversation_id", conversationID).
 			WhereNe("sender_id", userID).
 			WhereNull("seen_at").
+			WhereNull("deleted_at").
 			OrderBy("id").
 			LockForUpdate().
 			Pluck[int64](ctx, "id")
@@ -140,6 +192,7 @@ func MarkConversationAsDelivered(ctx context.Context, conversationID, userID int
 			WhereEq("conversation_id", conversationID).
 			WhereNe("sender_id", userID).
 			WhereNull("delivered_at").
+			WhereNull("deleted_at").
 			OrderBy("id").
 			LockForUpdate().
 			Pluck[int64](ctx, "id")
@@ -193,6 +246,7 @@ func MarkAllConversationsAsDelivered(ctx context.Context, userID int64) (int64, 
 			WhereIn("conversation_id", userConversations).
 			WhereNe("sender_id", userID).
 			WhereNull("delivered_at").
+			WhereNull("deleted_at").
 			OrderBy("id").
 			LockForUpdate().
 			Get[undeliveredMessageRow](ctx)

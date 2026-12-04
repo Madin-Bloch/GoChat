@@ -8,10 +8,11 @@ import (
 )
 
 type ReplyMessage struct {
-	ID        int64     `json:"id"`
-	Content   string    `json:"content"`
-	Sender    Sender    `json:"sender"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        int64      `json:"id"`
+	Content   string     `json:"content"`
+	Sender    Sender     `json:"sender"`
+	DeletedAt *time.Time `json:"deleted_at"`
+	CreatedAt time.Time  `json:"created_at"`
 }
 
 type MessageCreated struct {
@@ -24,6 +25,7 @@ type MessageCreated struct {
 	DeliveredAt      *time.Time    `json:"delivered_at"`
 	SeenAt           *time.Time    `json:"seen_at"`
 	EditedAt         *time.Time    `json:"edited_at"`
+	DeletedAt        *time.Time    `json:"deleted_at"`
 	CreatedAt        time.Time     `json:"created_at"`
 	UpdatedAt        time.Time     `json:"updated_at"`
 }
@@ -38,6 +40,7 @@ type MessageUpdated struct {
 	DeliveredAt      *time.Time    `json:"delivered_at"`
 	SeenAt           *time.Time    `json:"seen_at"`
 	EditedAt         *time.Time    `json:"edited_at"`
+	DeletedAt        *time.Time    `json:"deleted_at"`
 	CreatedAt        time.Time     `json:"created_at"`
 	UpdatedAt        time.Time     `json:"updated_at"`
 }
@@ -51,6 +54,33 @@ func (e MessageUpdated) BroadcastOn() []broadcast.Channel {
 }
 
 func (MessageUpdated) BroadcastNow() bool {
+	return true
+}
+
+type MessageDeleted struct {
+	ID               int64         `json:"id"`
+	ConversationID   int64         `json:"conversation_id"`
+	Content          string        `json:"content"`
+	Sender           Sender        `json:"sender"`
+	ReplyToMessageID *int64        `json:"reply_to_message_id"`
+	ReplyTo          *ReplyMessage `json:"reply_to"`
+	DeliveredAt      *time.Time    `json:"delivered_at"`
+	SeenAt           *time.Time    `json:"seen_at"`
+	EditedAt         *time.Time    `json:"edited_at"`
+	DeletedAt        *time.Time    `json:"deleted_at"`
+	CreatedAt        time.Time     `json:"created_at"`
+	UpdatedAt        time.Time     `json:"updated_at"`
+}
+
+func (MessageDeleted) BroadcastAs() string {
+	return "message.deleted"
+}
+
+func (e MessageDeleted) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("conversations.%d", e.ConversationID))}
+}
+
+func (MessageDeleted) BroadcastNow() bool {
 	return true
 }
 

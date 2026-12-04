@@ -1,17 +1,20 @@
 import { useConnectionStatus, useEcho, useEchoPresence, useSocketId } from '@laravel/echo-react';
 import { router } from '@inertiajs/react';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { MessageActionsMenu, MessageInlineEditor } from '@/components/MessageActions';
+import { DeleteMessageModal, MessageActionsMenu, MessageInlineEditor } from '@/components/MessageActions';
 import {
     BroadcastChatMessage,
     ChatMessage,
     ChatParticipant,
     MessageReplyQuote,
     ReplyComposerBar,
+    applyDeletedForEveryoneMessage,
     applyUpdatedMessage,
     buildMessagePayload,
+    isMessageDeleted,
     isMessageEdited,
     normalizeBroadcastMessage,
+    removeDeletedMessage,
 } from '@/components/MessageReply';
 
 interface Props {
@@ -330,6 +333,10 @@ function ConversationPanel({
     const [savingEdit, setSavingEdit] = useState(false);
     const [editError, setEditError] = useState<string | null>(null);
 
+    const [deletingMessage, setDeletingMessage] = useState<Message | null>(null);
+    const [deletingMode, setDeletingMode] = useState<'me' | 'everyone' | null>(null);
+    const [deleteError, setDeleteError] = useState<string | null>(null);
+
     const endRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     const messageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -389,6 +396,17 @@ function ConversationPanel({
         [sendTypingStatus],
     );
 
+    const showUnavailableNotice = useCallback((notice: string) => {
+        setUnavailableNotice(notice);
+        if (unavailableTimerRef.current !== null) {
+            window.clearTimeout(unavailableTimerRef.current);
+        }
+        unavailableTimerRef.current = window.setTimeout(() => {
+            unavailableTimerRef.current = null;
+            setUnavailableNotice(null);
+        }, 3000);
+    }, []);
+
     const loadMessages = useCallback(
         async (showLoading: boolean) => {
             if (showLoading) {
@@ -446,6 +464,37 @@ function ConversationPanel({
             setMessages((current) => applyUpdatedMessage(current, normalized));
         },
         [conversation.id],
+    );
+
+    useEcho<BroadcastMessage>(
+        `conversations.${conversation.id}`,
+        '.message.deleted',
+        (incoming) => {
+            if (incoming.conversation_id !== conversation.id) return;
+            const deletedMessage = normalizeBroadcastMessage(incoming);
+            setMessages((current) => applyDeletedForEveryoneMessage(current, deletedMessage));
+            setReplyingTo((current) => {
+                if (current?.id === incoming.id) {
+                    showUnavailableNotice('The message you were replying to was deleted.');
+                    return null;
+                }
+                return current;
+            });
+            setEditingMessageId((current) => {
+                if (current === incoming.id) {
+                    showUnavailableNotice('This message was deleted.');
+                    return null;
+                }
+                return current;
+            });
+            setSelectedMessageId((current) => (current === incoming.id ? null : current));
+            setDeletingMessage((current) =>
+                current?.id === incoming.id
+                    ? { ...current, content: '', deleted_at: deletedMessage.deleted_at }
+                    : current,
+            );
+        },
+        [conversation.id, showUnavailableNotice],
     );
 
     useEcho<BroadcastMessagesDelivered>(
@@ -601,7 +650,7 @@ function ConversationPanel({
     }
 
     function startEdit(message: Message) {
-        if (message.sender.id !== user.id) return;
+        if (message.sender.id !== user.id || isMessageDeleted(message)) return;
         setEditingMessageId(message.id);
         setEditingDraft(message.content);
         setEditError(null);
@@ -612,6 +661,85 @@ function ConversationPanel({
         setEditingMessageId(null);
         setEditingDraft('');
         setEditError(null);
+    }
+
+    function startDelete(message: Message) {
+        setDeletingMessage(message);
+        setDeleteError(null);
+        setSelectedMessageId(null);
+    }
+
+    function cancelDelete() {
+        if (deletingMode !== null) return;
+        setDeletingMessage(null);
+        setDeleteError(null);
+    }
+
+    async function confirmDeleteForMe() {
+        if (!deletingMessage || deletingMode !== null) return;
+
+        const targetId = deletingMessage.id;
+        setDeletingMode('me');
+        setDeleteError(null);
+        try {
+            const response = await fetch(`/api/conversations/${conversation.id}/messages/${targetId}/deletions`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'X-XSRF-TOKEN': getXsrfToken(),
+                    ...(socketId ? { 'X-Socket-ID': socketId } : {}),
+                },
+            });
+
+            if (!response.ok) {
+                setDeleteError(await extractErrorMessage(response, 'Unable to delete message.'));
+                return;
+            }
+
+            setMessages((current) => removeDeletedMessage(current, targetId));
+            setReplyingTo((current) => (current?.id === targetId ? null : current));
+            setEditingMessageId((current) => (current === targetId ? null : current));
+            setDeletingMessage(null);
+        } catch {
+            setDeleteError('Network error while deleting message. Please try again.');
+        } finally {
+            setDeletingMode(null);
+        }
+    }
+
+    async function confirmDeleteForEveryone() {
+        if (!deletingMessage || deletingMode !== null || deletingMessage.sender.id !== user.id) return;
+
+        const targetId = deletingMessage.id;
+        setDeletingMode('everyone');
+        setDeleteError(null);
+        try {
+            const response = await fetch(`/api/conversations/${conversation.id}/messages/${targetId}`, {
+                method: 'DELETE',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'X-XSRF-TOKEN': getXsrfToken(),
+                    ...(socketId ? { 'X-Socket-ID': socketId } : {}),
+                },
+            });
+
+            if (!response.ok) {
+                setDeleteError(await extractErrorMessage(response, 'Unable to delete message for everyone.'));
+                return;
+            }
+
+            const updated = (await response.json()) as Message;
+            setMessages((current) => applyDeletedForEveryoneMessage(current, updated));
+            setReplyingTo((current) => (current?.id === targetId ? null : current));
+            setEditingMessageId((current) => (current === targetId ? null : current));
+            setDeletingMessage(null);
+        } catch {
+            setDeleteError('Network error while deleting message. Please try again.');
+        } finally {
+            setDeletingMode(null);
+        }
     }
 
     async function saveEdit() {
@@ -657,14 +785,7 @@ function ConversationPanel({
     function scrollToMessage(messageId: number) {
         const target = messageRefs.current.get(messageId);
         if (!target) {
-            setUnavailableNotice('Original message is unavailable.');
-            if (unavailableTimerRef.current !== null) {
-                window.clearTimeout(unavailableTimerRef.current);
-            }
-            unavailableTimerRef.current = window.setTimeout(() => {
-                unavailableTimerRef.current = null;
-                setUnavailableNotice(null);
-            }, 3000);
+            showUnavailableNotice('Original message is unavailable.');
             return;
         }
 
@@ -811,7 +932,8 @@ function ConversationPanel({
                             const showSeenTime = own && message.id === lastSeenOwnMessageId && message.seen_at !== null;
                             const isHighlighted = highlightedMessageId === message.id;
                             const isSelected = selectedMessageId === message.id;
-                            const isEditing = editingMessageId === message.id;
+                            const deleted = isMessageDeleted(message);
+                            const isEditing = !deleted && editingMessageId === message.id;
                             const edited = isMessageEdited(message);
                             const previous = index > 0 ? messages[index - 1] : null;
                             const showDateDivider =
@@ -857,13 +979,43 @@ function ConversationPanel({
                                                           : ''
                                                 }`}
                                             >
-                                                <MessageReplyQuote
-                                                    message={message}
-                                                    currentUserId={user.id}
-                                                    own={own}
-                                                    onJump={scrollToMessage}
-                                                />
-                                                {isEditing ? (
+                                                {!deleted && (
+                                                    <MessageReplyQuote
+                                                        message={message}
+                                                        currentUserId={user.id}
+                                                        own={own}
+                                                        onJump={scrollToMessage}
+                                                    />
+                                                )}
+                                                {deleted ? (
+                                                    <p
+                                                        className={`flex items-center gap-1.5 text-[13px] italic ${
+                                                            own ? 'text-blue-100/90' : 'text-slate-500'
+                                                        }`}
+                                                    >
+                                                        <svg
+                                                            viewBox="0 0 20 20"
+                                                            fill="none"
+                                                            className="size-3.5 shrink-0"
+                                                            aria-hidden="true"
+                                                        >
+                                                            <circle
+                                                                cx="10"
+                                                                cy="10"
+                                                                r="7"
+                                                                stroke="currentColor"
+                                                                strokeWidth="1.6"
+                                                            />
+                                                            <path
+                                                                d="M5.5 14.5L14.5 5.5"
+                                                                stroke="currentColor"
+                                                                strokeWidth="1.6"
+                                                                strokeLinecap="round"
+                                                            />
+                                                        </svg>
+                                                        <span>This message was deleted</span>
+                                                    </p>
+                                                ) : isEditing ? (
                                                     <MessageInlineEditor
                                                         draft={editingDraft}
                                                         saving={savingEdit}
@@ -901,9 +1053,11 @@ function ConversationPanel({
                                             {!isEditing && (
                                                 <MessageActionsMenu
                                                     own={own}
+                                                    deleted={deleted}
                                                     visible={isSelected}
                                                     onReply={() => startReply(message)}
-                                                    onEdit={own ? () => startEdit(message) : undefined}
+                                                    onEdit={own && !deleted ? () => startEdit(message) : undefined}
+                                                    onDelete={() => startDelete(message)}
                                                 />
                                             )}
                                         </div>
@@ -998,6 +1152,22 @@ function ConversationPanel({
                     </button>
                 </form>
             </div>
+            {deletingMessage && (
+                <DeleteMessageModal
+                    own={deletingMessage.sender.id === user.id}
+                    alreadyDeletedForEveryone={isMessageDeleted(deletingMessage)}
+                    messageContent={deletingMessage.content}
+                    deletingMode={deletingMode}
+                    error={deleteError}
+                    onDeleteForMe={() => void confirmDeleteForMe()}
+                    onDeleteForEveryone={
+                        deletingMessage.sender.id === user.id && !isMessageDeleted(deletingMessage)
+                            ? () => void confirmDeleteForEveryone()
+                            : undefined
+                    }
+                    onCancel={cancelDelete}
+                />
+            )}
         </>
     );
 }
