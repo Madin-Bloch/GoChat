@@ -33,3 +33,21 @@ func (e MessageCreated) BroadcastOn() []broadcast.Channel {
 func (MessageCreated) BroadcastNow() bool {
 	return true
 }
+
+type UnreadCountUpdated struct {
+	UserID         int64 `json:"user_id"`
+	ConversationID int64 `json:"conversation_id"`
+	UnreadCount    int64 `json:"unread_count"`
+}
+
+func (UnreadCountUpdated) BroadcastAs() string {
+	return "unread.updated"
+}
+
+func (e UnreadCountUpdated) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("users.%d", e.UserID))}
+}
+
+func (UnreadCountUpdated) BroadcastNow() bool {
+	return true
+}

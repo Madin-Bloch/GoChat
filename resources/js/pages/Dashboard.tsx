@@ -16,6 +16,7 @@ interface Conversation {
     id: number;
     participant_one: Participant;
     participant_two: Participant;
+    unread_count: number;
     updated_at: string;
 }
 
@@ -39,6 +40,12 @@ interface BroadcastMessage {
     sender: Participant;
     created_at: string;
     updated_at: string;
+}
+
+interface BroadcastUnreadCount {
+    user_id: number;
+    conversation_id: number;
+    unread_count: number;
 }
 
 interface DiscoverUser {
@@ -85,7 +92,61 @@ export default function Dashboard({ user }: Props) {
     const [userSearch, setUserSearch] = useState('');
     const [discoverUsers, setDiscoverUsers] = useState<DiscoverUser[]>([]);
     const endRef = useRef<HTMLDivElement>(null);
+    const conversationsRef = useRef<Conversation[]>([]);
+    const selectedIdRef = useRef<number | null>(null);
     const socketId = useSocketId();
+    const socketIdRef = useRef<string | undefined>(socketId);
+
+    useEffect(() => {
+        conversationsRef.current = conversations;
+    }, [conversations]);
+
+    useEffect(() => {
+        selectedIdRef.current = selectedId;
+    }, [selectedId]);
+
+    useEffect(() => {
+        socketIdRef.current = socketId;
+    }, [socketId]);
+
+    async function loadConversations() {
+        try {
+            const response = await fetch('/api/conversations', {
+                headers: { Accept: 'application/json' },
+                credentials: 'same-origin',
+            });
+            if (!response.ok) throw new Error('Unable to load conversations');
+            setConversations((await response.json()) as Conversation[]);
+        } catch {
+            setConversations((current) => current);
+        } finally {
+            setLoadingConversations(false);
+        }
+    }
+
+    async function markConversationRead(conversationId: number) {
+        setConversations((current) =>
+            current.map((conversation) =>
+                conversation.id === conversationId && conversation.unread_count !== 0
+                    ? { ...conversation, unread_count: 0 }
+                    : conversation,
+            ),
+        );
+
+        try {
+            await fetch(`/api/conversations/${conversationId}/read`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'X-XSRF-TOKEN': getXsrfToken(),
+                    ...(socketIdRef.current ? { 'X-Socket-ID': socketIdRef.current } : {}),
+                },
+            });
+        } catch {
+            // Keep UI responsive if the network temporarily drops.
+        }
+    }
 
     useEcho<BroadcastMessage>(
         selectedId === null ? '' : `conversations.${selectedId}`,
@@ -109,15 +170,42 @@ export default function Dashboard({ user }: Props) {
         [selectedId],
     );
 
+    useEcho<BroadcastUnreadCount>(
+        `users.${user.id}`,
+        '.unread.updated',
+        (incoming) => {
+            if (incoming.user_id !== user.id) return;
+
+            const isViewingConversation =
+                incoming.conversation_id === selectedIdRef.current &&
+                (typeof document === 'undefined' || document.visibilityState === 'visible');
+
+            if (isViewingConversation && incoming.unread_count > 0) {
+                void markConversationRead(incoming.conversation_id);
+                return;
+            }
+
+            const exists = conversationsRef.current.some(
+                (conversation) => conversation.id === incoming.conversation_id,
+            );
+            if (!exists) {
+                void loadConversations();
+                return;
+            }
+
+            setConversations((current) =>
+                current.map((conversation) =>
+                    conversation.id === incoming.conversation_id
+                        ? { ...conversation, unread_count: incoming.unread_count }
+                        : conversation,
+                ),
+            );
+        },
+        [user.id],
+    );
+
     useEffect(() => {
-        void fetch('/api/conversations', { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
-            .then(async (response) => {
-                if (!response.ok) throw new Error('Unable to load conversations');
-                return (await response.json()) as Conversation[];
-            })
-            .then(setConversations)
-            .catch(() => setConversations([]))
-            .finally(() => setLoadingConversations(false));
+        void loadConversations();
     }, []);
 
     useEffect(() => {
@@ -126,6 +214,7 @@ export default function Dashboard({ user }: Props) {
             return;
         }
 
+        void markConversationRead(selectedId);
         setLoadingMessages(true);
         void fetch(`/api/conversations/${selectedId}/messages?page=1`, {
             headers: { Accept: 'application/json' },
@@ -141,8 +230,32 @@ export default function Dashboard({ user }: Props) {
     }, [selectedId]);
 
     useEffect(() => {
+        function handleVisibilityChange() {
+            if (document.visibilityState !== 'visible' || selectedIdRef.current === null) return;
+            const active = conversationsRef.current.find((conversation) => conversation.id === selectedIdRef.current);
+            if (active && active.unread_count > 0) {
+                void markConversationRead(active.id);
+            }
+        }
+
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }, []);
+
+    useEffect(() => {
         endRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [messages]);
+
+    function openConversation(conversationId: number) {
+        if (conversationId === selectedId) {
+            const active = conversationsRef.current.find((conversation) => conversation.id === conversationId);
+            if (active && active.unread_count > 0) {
+                void markConversationRead(conversationId);
+            }
+            return;
+        }
+        setSelectedId(conversationId);
+    }
 
     async function sendMessage(event: FormEvent) {
         event.preventDefault();
@@ -290,11 +403,12 @@ export default function Dashboard({ user }: Props) {
                             ) : (
                                 filtered.map((conversation) => {
                                     const participant = otherParticipant(conversation, user.id);
+                                    const unreadCount = conversation.unread_count ?? 0;
                                     return (
                                         <button
                                             type="button"
                                             key={conversation.id}
-                                            onClick={() => setSelectedId(conversation.id)}
+                                            onClick={() => openConversation(conversation.id)}
                                             className={`flex w-full items-center gap-3 border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50 ${selectedId === conversation.id ? 'bg-emerald-50' : ''}`}
                                         >
                                             <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-bold text-slate-700">
@@ -304,6 +418,14 @@ export default function Dashboard({ user }: Props) {
                                                 <p className="truncate text-sm font-semibold">{participant.name}</p>
                                                 <p className="truncate text-xs text-slate-500">{participant.email}</p>
                                             </div>
+                                            {unreadCount > 0 && (
+                                                <span
+                                                    aria-label={`${unreadCount} unread messages`}
+                                                    className="inline-flex min-w-6 shrink-0 items-center justify-center rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white"
+                                                >
+                                                    {unreadCount}
+                                                </span>
+                                            )}
                                         </button>
                                     );
                                 })
@@ -428,18 +550,18 @@ export default function Dashboard({ user }: Props) {
                                 {discoverUsers.length === 0 ? (
                                     <p className="px-4 py-6 text-center text-sm text-slate-500">No users found</p>
                                 ) : (
-                                    discoverUsers.map((user) => (
+                                    discoverUsers.map((discoverUser) => (
                                         <button
-                                            key={user.id}
-                                            onClick={() => startConversation(user.id)}
+                                            key={discoverUser.id}
+                                            onClick={() => startConversation(discoverUser.id)}
                                             className="flex w-full items-center gap-3 rounded-lg p-3 text-left hover:bg-slate-50"
                                         >
                                             <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-bold text-slate-700">
-                                                {initials(user.name)}
+                                                {initials(discoverUser.name)}
                                             </div>
                                             <div className="min-w-0 flex-1">
-                                                <p className="truncate text-sm font-semibold">{user.name}</p>
-                                                <p className="truncate text-xs text-slate-500">{user.email}</p>
+                                                <p className="truncate text-sm font-semibold">{discoverUser.name}</p>
+                                                <p className="truncate text-xs text-slate-500">{discoverUser.email}</p>
                                             </div>
                                         </button>
                                     ))

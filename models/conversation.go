@@ -55,3 +55,10 @@ func (c *Conversation) normalizeParticipants() error {
 
 	return nil
 }
+
+func (c Conversation) OtherParticipantID(userID int64) int64 {
+	if c.ParticipantOneID == userID {
+		return c.ParticipantTwoID
+	}
+	return c.ParticipantOneID
+}
