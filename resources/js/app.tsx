@@ -16,7 +16,7 @@ if (typeof window !== 'undefined') {
         channelAuthorization: {
             endpoint: '/broadcasting/auth',
             transport: 'ajax',
-            headers: {
+            headersProvider: () => ({
                 Accept: 'application/json',
                 'X-XSRF-TOKEN': decodeURIComponent(
                     document.cookie
@@ -24,7 +24,7 @@ if (typeof window !== 'undefined') {
                         .find((cookie) => cookie.startsWith('XSRF-TOKEN='))
                         ?.split('=')[1] ?? '',
                 ),
-            },
+            }),
         },
     });
     socketId.resolveUsing(() => echo().socketId());

@@ -11,8 +11,10 @@ import (
 	"app/handlers/conversationdeliveries"
 	"app/handlers/conversationreads"
 	"app/handlers/conversations"
+	"app/handlers/conversationtyping"
 	"app/handlers/dashboard"
 	"app/handlers/deliveries"
+	"app/handlers/presences"
 	"app/handlers/registrations"
 	"app/handlers/sessions"
 	"app/handlers/users"
@@ -40,8 +42,14 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Get("/{conversation}", conversations.Show).Name("conversations.show")
 			route.Post("/{conversation}/delivered", conversationdeliveries.Store).Name("conversation-deliveries.store")
 			route.Post("/{conversation}/read", conversationreads.Store).Name("conversation-reads.store")
+			route.Post("/{conversation}/typing", conversationtyping.Store).Name("conversation-typing.store")
 			route.Post("/{conversation}/messages", conversations.MessageStore).Name("conversation-messages.store")
 			route.Get("/{conversation}/messages", conversations.MessageIndex).Name("conversation-messages.index")
+		})
+
+		route.Prefix("/api/presence").JSON().Group(func(route *routing.Router) {
+			route.Post("/heartbeat", presences.Store).Name("presence.heartbeat")
+			route.Post("/offline", presences.Destroy).Name("presence.offline")
 		})
 
 		route.Get("/api/users", users.Index).Name("users.index")

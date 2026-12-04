@@ -2,10 +2,12 @@ package users
 
 import (
 	"strings"
+	"time"
 
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/models"
 )
 
@@ -14,9 +16,11 @@ type SearchFilters struct {
 }
 
 type UserResponse struct {
-	ID    int64  `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
+	ID         int64      `json:"id"`
+	Name       string     `json:"name"`
+	Email      string     `json:"email"`
+	IsOnline   bool       `json:"is_online"`
+	LastSeenAt *time.Time `json:"last_seen_at"`
 }
 
 func Index(r *web.Request) *web.Response {
@@ -39,10 +43,25 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	userIDs := make([]int64, len(users))
+	for i := range users {
+		userIDs[i] = users[i].ID
+	}
+
+	presences, err := actions.PresenceStatesForUsers(r, userIDs)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	response := make([]UserResponse, 0, len(users))
 	for i := range users {
+		state := presences[users[i].ID]
 		response = append(response, UserResponse{
-			ID: users[i].ID, Name: users[i].Name, Email: users[i].Email,
+			ID:         users[i].ID,
+			Name:       users[i].Name,
+			Email:      users[i].Email,
+			IsOnline:   state.IsOnline,
+			LastSeenAt: state.LastSeenAt,
 		})
 	}
 

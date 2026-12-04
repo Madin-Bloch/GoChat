@@ -1,6 +1,9 @@
 package bootstrap
 
 import (
+	"context"
+	"time"
+
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
@@ -9,6 +12,7 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/commands"
 	"app/database/migrations"
 	"app/database/schema"
@@ -49,6 +53,17 @@ func Options() laravel.Options {
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
 		Jobs:      jobs.All,
+		Ticks: []laravel.Tick{
+			{
+				Name:  "prune-expired-presences",
+				Every: 15 * time.Second,
+				When:  func(host laravel.Host) bool { return host.IsServer() },
+				Run: func(ctx context.Context) error {
+					_, err := actions.PruneExpiredPresences(ctx)
+					return err
+				},
+			},
+		},
 
 		Services: laravel.BuildServices(services.New),
 	}

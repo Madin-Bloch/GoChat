@@ -10,6 +10,9 @@ import (
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
+
+	"app/actions"
+	"app/models"
 )
 
 type Login struct {
@@ -58,7 +61,25 @@ func Store(r *web.Request) *web.Response {
 	return auth.RedirectIntendedRoute("dashboard")
 }
 
+type LogoutPayload struct {
+	ClientID string `json:"client_id"`
+}
+
 func Destroy(r *web.Request) *web.Response {
+	if current := models.CurrentUser(r); current != nil {
+		var payload LogoutPayload
+		_ = r.BindInto(&payload)
+		if clientID := strings.TrimSpace(payload.ClientID); clientID != "" {
+			if err := actions.LeavePresence(r, current.ID, clientID); err != nil {
+				return web.Fail(err)
+			}
+		} else {
+			if err := actions.LeaveAllPresence(r, current.ID); err != nil {
+				return web.Fail(err)
+			}
+		}
+	}
+
 	if err := auth.Logout(r); err != nil {
 		return web.Fail(err)
 	}

@@ -25,9 +25,11 @@ func (f *NewConversation) Rules() validation.Rules {
 }
 
 type ParticipantResponse struct {
-	ID    int64  `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
+	ID         int64      `json:"id"`
+	Name       string     `json:"name"`
+	Email      string     `json:"email"`
+	IsOnline   bool       `json:"is_online"`
+	LastSeenAt *time.Time `json:"last_seen_at"`
 }
 
 type ConversationResponse struct {
@@ -54,8 +56,10 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	conversationIDs := make([]int64, len(conversations))
+	participantIDs := make([]int64, 0, len(conversations)*2)
 	for i := range conversations {
 		conversationIDs[i] = conversations[i].ID
+		participantIDs = append(participantIDs, conversations[i].ParticipantOneID, conversations[i].ParticipantTwoID)
 	}
 
 	counts, err := actions.UnreadCountsForUser(r, current.ID, conversationIDs)
@@ -63,9 +67,14 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	presences, err := actions.PresenceStatesForUsers(r, participantIDs)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	response := make([]ConversationResponse, 0, len(conversations))
 	for i := range conversations {
-		item := conversationResponse(&conversations[i])
+		item := conversationResponseWithPresence(&conversations[i], presences)
 		item.UnreadCount = counts[conversations[i].ID]
 		response = append(response, item)
 	}
@@ -125,7 +134,12 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.Created(conversationResponse(&conversation))
+	presences, err := actions.PresenceStatesForUsers(r, []int64{conversation.ParticipantOneID, conversation.ParticipantTwoID})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Created(conversationResponseWithPresence(&conversation, presences))
 }
 
 func Show(r *web.Request) *web.Response {
@@ -150,7 +164,12 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	response := conversationResponse(&conversation)
+	presences, err := actions.PresenceStatesForUsers(r, []int64{conversation.ParticipantOneID, conversation.ParticipantTwoID})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	response := conversationResponseWithPresence(&conversation, presences)
 	response.UnreadCount = 0
 	return web.JSON(response)
 }
@@ -161,7 +180,12 @@ func existingConversationResponse(r *web.Request, conversation *models.Conversat
 		return web.Fail(err)
 	}
 
-	response := conversationResponse(conversation)
+	presences, err := actions.PresenceStatesForUsers(r, []int64{conversation.ParticipantOneID, conversation.ParticipantTwoID})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	response := conversationResponseWithPresence(conversation, presences)
 	response.UnreadCount = unreadCount
 	return web.JSON(response)
 }
@@ -173,19 +197,38 @@ func orderedParticipants(first, second int64) (int64, int64) {
 	return second, first
 }
 
-func conversationResponse(conversation *models.Conversation) ConversationResponse {
+func conversationResponseWithPresence(conversation *models.Conversation, presences map[int64]actions.PresenceState) ConversationResponse {
 	return ConversationResponse{
 		ID:             conversation.ID,
-		ParticipantOne: participantResponse(conversation.ParticipantOne),
-		ParticipantTwo: participantResponse(conversation.ParticipantTwo),
+		ParticipantOne: participantResponseWithPresence(conversation.ParticipantOne, presences),
+		ParticipantTwo: participantResponseWithPresence(conversation.ParticipantTwo, presences),
 		CreatedAt:      conversation.CreatedAt,
 		UpdatedAt:      conversation.UpdatedAt,
 	}
+}
+
+func participantResponseWithPresence(user *models.User, presences map[int64]actions.PresenceState) ParticipantResponse {
+	resp := participantResponse(user)
+	if user == nil {
+		return resp
+	}
+	if state, ok := presences[user.ID]; ok {
+		resp.IsOnline = state.IsOnline
+		resp.LastSeenAt = state.LastSeenAt
+	} else {
+		resp.LastSeenAt = user.LastSeenAt
+	}
+	return resp
 }
 
 func participantResponse(user *models.User) ParticipantResponse {
 	if user == nil {
 		return ParticipantResponse{}
 	}
-	return ParticipantResponse{ID: user.ID, Name: user.Name, Email: user.Email}
+	return ParticipantResponse{
+		ID:         user.ID,
+		Name:       user.Name,
+		Email:      user.Email,
+		LastSeenAt: user.LastSeenAt,
+	}
 }
