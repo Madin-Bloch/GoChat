@@ -1,4 +1,4 @@
-import { useEcho, useSocketId } from '@laravel/echo-react';
+import { useConnectionStatus, useEcho, useSocketId } from '@laravel/echo-react';
 import { useForm } from '@inertiajs/react';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 
@@ -24,6 +24,8 @@ interface Message {
     id: number;
     content: string;
     sender: Participant;
+    delivered_at: string | null;
+    seen_at: string | null;
     created_at: string;
 }
 
@@ -38,6 +40,8 @@ interface BroadcastMessage {
     conversation_id: number;
     content: string;
     sender: Participant;
+    delivered_at: string | null;
+    seen_at: string | null;
     created_at: string;
     updated_at: string;
 }
@@ -46,6 +50,18 @@ interface BroadcastUnreadCount {
     user_id: number;
     conversation_id: number;
     unread_count: number;
+}
+
+interface BroadcastMessagesDelivered {
+    conversation_id: number;
+    message_ids: number[];
+    delivered_at: string;
+}
+
+interface BroadcastMessagesSeen {
+    conversation_id: number;
+    message_ids: number[];
+    seen_at: string;
 }
 
 interface DiscoverUser {
@@ -78,6 +94,68 @@ function timestamp(value: string) {
     return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date);
 }
 
+function ReceiptStatus({ message }: { message: Message }) {
+    if (message.seen_at !== null) {
+        return (
+            <span className="inline-flex items-center text-sky-500" aria-label="Seen" title="Seen">
+                <svg viewBox="0 0 20 16" fill="none" className="h-3.5 w-4 shrink-0" aria-hidden="true">
+                    <path
+                        d="M1.5 8.5L5 12L11.5 4.5"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                    <path
+                        d="M7.5 10.5L9.5 12L16.5 4.5"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                </svg>
+            </span>
+        );
+    }
+
+    if (message.delivered_at !== null) {
+        return (
+            <span className="inline-flex items-center text-slate-500" aria-label="Delivered" title="Delivered">
+                <svg viewBox="0 0 20 16" fill="none" className="h-3.5 w-4 shrink-0" aria-hidden="true">
+                    <path
+                        d="M1.5 8.5L5 12L11.5 4.5"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                    <path
+                        d="M7.5 10.5L9.5 12L16.5 4.5"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                </svg>
+            </span>
+        );
+    }
+
+    return (
+        <span className="inline-flex items-center text-slate-500" aria-label="Sent" title="Sent">
+            <svg viewBox="0 0 16 16" fill="none" className="size-3.5 shrink-0" aria-hidden="true">
+                <path
+                    d="M3 8.5L6.5 12L13 4.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                />
+            </svg>
+        </span>
+    );
+}
+
 export default function Dashboard({ user }: Props) {
     const logout = useForm({});
     const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -93,13 +171,20 @@ export default function Dashboard({ user }: Props) {
     const [discoverUsers, setDiscoverUsers] = useState<DiscoverUser[]>([]);
     const endRef = useRef<HTMLDivElement>(null);
     const conversationsRef = useRef<Conversation[]>([]);
+    const messagesRef = useRef<Message[]>([]);
     const selectedIdRef = useRef<number | null>(null);
     const socketId = useSocketId();
     const socketIdRef = useRef<string | undefined>(socketId);
+    const connectionStatus = useConnectionStatus();
+    const initialDeliveredRef = useRef(false);
 
     useEffect(() => {
         conversationsRef.current = conversations;
     }, [conversations]);
+
+    useEffect(() => {
+        messagesRef.current = messages;
+    }, [messages]);
 
     useEffect(() => {
         selectedIdRef.current = selectedId;
@@ -121,6 +206,38 @@ export default function Dashboard({ user }: Props) {
             setConversations((current) => current);
         } finally {
             setLoadingConversations(false);
+        }
+    }
+
+    async function markAllDelivered() {
+        try {
+            await fetch('/api/conversations/delivered', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'X-XSRF-TOKEN': getXsrfToken(),
+                    ...(socketIdRef.current ? { 'X-Socket-ID': socketIdRef.current } : {}),
+                },
+            });
+        } catch {
+            // Keep UI responsive if the network temporarily drops.
+        }
+    }
+
+    async function markConversationDelivered(conversationId: number) {
+        try {
+            await fetch(`/api/conversations/${conversationId}/delivered`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'X-XSRF-TOKEN': getXsrfToken(),
+                    ...(socketIdRef.current ? { 'X-Socket-ID': socketIdRef.current } : {}),
+                },
+            });
+        } catch {
+            // Keep UI responsive if the network temporarily drops.
         }
     }
 
@@ -162,9 +279,49 @@ export default function Dashboard({ user }: Props) {
                               id: incoming.id,
                               content: incoming.content,
                               sender: incoming.sender,
+                              delivered_at: incoming.delivered_at,
+                              seen_at: incoming.seen_at,
                               created_at: incoming.created_at,
                           },
                       ],
+            );
+        },
+        [selectedId],
+    );
+
+    useEcho<BroadcastMessagesDelivered>(
+        selectedId === null ? '' : `conversations.${selectedId}`,
+        '.messages.delivered',
+        (incoming) => {
+            if (incoming.conversation_id !== selectedId) return;
+            const idSet = new Set(incoming.message_ids);
+            setMessages((current) =>
+                current.map((message) =>
+                    idSet.has(message.id) && message.delivered_at === null
+                        ? { ...message, delivered_at: incoming.delivered_at }
+                        : message,
+                ),
+            );
+        },
+        [selectedId],
+    );
+
+    useEcho<BroadcastMessagesSeen>(
+        selectedId === null ? '' : `conversations.${selectedId}`,
+        '.messages.seen',
+        (incoming) => {
+            if (incoming.conversation_id !== selectedId) return;
+            const idSet = new Set(incoming.message_ids);
+            setMessages((current) =>
+                current.map((message) =>
+                    idSet.has(message.id)
+                        ? {
+                              ...message,
+                              delivered_at: message.delivered_at ?? incoming.seen_at,
+                              seen_at: message.seen_at ?? incoming.seen_at,
+                          }
+                        : message,
+                ),
             );
         },
         [selectedId],
@@ -183,6 +340,10 @@ export default function Dashboard({ user }: Props) {
             if (isViewingConversation && incoming.unread_count > 0) {
                 void markConversationRead(incoming.conversation_id);
                 return;
+            }
+
+            if (incoming.unread_count > 0) {
+                void markConversationDelivered(incoming.conversation_id);
             }
 
             const exists = conversationsRef.current.some(
@@ -209,6 +370,13 @@ export default function Dashboard({ user }: Props) {
     }, []);
 
     useEffect(() => {
+        if (!initialDeliveredRef.current || connectionStatus === 'connected') {
+            initialDeliveredRef.current = true;
+            void markAllDelivered();
+        }
+    }, [connectionStatus]);
+
+    useEffect(() => {
         if (selectedId === null) {
             setMessages([]);
             return;
@@ -233,14 +401,17 @@ export default function Dashboard({ user }: Props) {
         function handleVisibilityChange() {
             if (document.visibilityState !== 'visible' || selectedIdRef.current === null) return;
             const active = conversationsRef.current.find((conversation) => conversation.id === selectedIdRef.current);
-            if (active && active.unread_count > 0) {
-                void markConversationRead(active.id);
+            const hasUnseen = messagesRef.current.some(
+                (message) => message.sender.id !== user.id && message.seen_at === null,
+            );
+            if ((active && active.unread_count > 0) || hasUnseen) {
+                void markConversationRead(selectedIdRef.current);
             }
         }
 
         document.addEventListener('visibilitychange', handleVisibilityChange);
         return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-    }, []);
+    }, [user.id]);
 
     useEffect(() => {
         endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -481,9 +652,10 @@ export default function Dashboard({ user }: Props) {
                                                         <p className="whitespace-pre-wrap break-words text-sm">
                                                             {message.content}
                                                         </p>
-                                                        <p className="mt-1 text-right text-[10px] text-slate-500">
-                                                            {timestamp(message.created_at)}
-                                                        </p>
+                                                        <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-slate-500">
+                                                            <span>{timestamp(message.created_at)}</span>
+                                                            {own && <ReceiptStatus message={message} />}
+                                                        </div>
                                                     </div>
                                                 </div>
                                             );

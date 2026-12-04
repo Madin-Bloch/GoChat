@@ -1,10 +1,6 @@
 package conversationreads
 
 import (
-	"errors"
-
-	"go.laravel.com/db"
-	"go.laravel.com/model"
 	"go.laravel.com/web"
 
 	"app/actions"
@@ -14,21 +10,12 @@ import (
 func Store(r *web.Request) *web.Response {
 	conversationID, err := r.PathInt("conversation")
 	if err != nil {
-		return web.Abort(404)
+		return web.Fail(err)
 	}
 
 	current := models.CurrentUser(r)
-	conversation, err := model.Query[models.Conversation]().
-		WhereEq("id", conversationID).
-		WhereGroup(func(q *model.Builder[models.Conversation]) *model.Builder[models.Conversation] {
-			return q.WhereEq("participant_one_id", current.ID).OrWhereEq("participant_two_id", current.ID)
-		}).
-		First(r)
+	conversation, err := actions.ParticipantConversation(r, conversationID, current.ID)
 	if err != nil {
-		var notFound *db.NotFoundError
-		if errors.As(err, &notFound) {
-			return web.Abort(404)
-		}
 		return web.Fail(err)
 	}
 

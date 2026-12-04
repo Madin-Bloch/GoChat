@@ -8,12 +8,14 @@ import (
 )
 
 type MessageCreated struct {
-	ID             int64     `json:"id"`
-	ConversationID int64     `json:"conversation_id"`
-	Content        string    `json:"content"`
-	Sender         Sender    `json:"sender"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID             int64      `json:"id"`
+	ConversationID int64      `json:"conversation_id"`
+	Content        string     `json:"content"`
+	Sender         Sender     `json:"sender"`
+	DeliveredAt    *time.Time `json:"delivered_at"`
+	SeenAt         *time.Time `json:"seen_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 type Sender struct {
@@ -49,5 +51,41 @@ func (e UnreadCountUpdated) BroadcastOn() []broadcast.Channel {
 }
 
 func (UnreadCountUpdated) BroadcastNow() bool {
+	return true
+}
+
+type MessagesDelivered struct {
+	ConversationID int64     `json:"conversation_id"`
+	MessageIDs     []int64   `json:"message_ids"`
+	DeliveredAt    time.Time `json:"delivered_at"`
+}
+
+func (MessagesDelivered) BroadcastAs() string {
+	return "messages.delivered"
+}
+
+func (e MessagesDelivered) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("conversations.%d", e.ConversationID))}
+}
+
+func (MessagesDelivered) BroadcastNow() bool {
+	return true
+}
+
+type MessagesSeen struct {
+	ConversationID int64     `json:"conversation_id"`
+	MessageIDs     []int64   `json:"message_ids"`
+	SeenAt         time.Time `json:"seen_at"`
+}
+
+func (MessagesSeen) BroadcastAs() string {
+	return "messages.seen"
+}
+
+func (e MessagesSeen) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("conversations.%d", e.ConversationID))}
+}
+
+func (MessagesSeen) BroadcastNow() bool {
 	return true
 }

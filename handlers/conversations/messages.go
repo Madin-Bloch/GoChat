@@ -30,11 +30,13 @@ func (f *NewMessage) Rules() validation.Rules {
 }
 
 type MessageResponse struct {
-	ID        int64               `json:"id"`
-	Content   string              `json:"content"`
-	Sender    ParticipantResponse `json:"sender"`
-	CreatedAt time.Time           `json:"created_at"`
-	UpdatedAt time.Time           `json:"updated_at"`
+	ID          int64               `json:"id"`
+	Content     string              `json:"content"`
+	Sender      ParticipantResponse `json:"sender"`
+	DeliveredAt *time.Time          `json:"delivered_at"`
+	SeenAt      *time.Time          `json:"seen_at"`
+	CreatedAt   time.Time           `json:"created_at"`
+	UpdatedAt   time.Time           `json:"updated_at"`
 }
 
 func MessageStore(r *web.Request) *web.Response {
@@ -83,8 +85,10 @@ func MessageStore(r *web.Request) *web.Response {
 				Name:  message.Sender.Name,
 				Email: message.Sender.Email,
 			},
-			CreatedAt: message.CreatedAt,
-			UpdatedAt: message.UpdatedAt,
+			DeliveredAt: message.DeliveredAt,
+			SeenAt:      message.SeenAt,
+			CreatedAt:   message.CreatedAt,
+			UpdatedAt:   message.UpdatedAt,
 		}); err != nil {
 			return err
 		}
@@ -130,12 +134,7 @@ func participantConversation(r *web.Request) (models.Conversation, *web.Response
 	}
 
 	current := models.CurrentUser(r)
-	conversation, err := model.Query[models.Conversation]().
-		WhereEq("id", conversationID).
-		WhereGroup(func(q *model.Builder[models.Conversation]) *model.Builder[models.Conversation] {
-			return q.WhereEq("participant_one_id", current.ID).OrWhereEq("participant_two_id", current.ID)
-		}).
-		First(r)
+	conversation, err := actions.ParticipantConversation(r, conversationID, current.ID)
 	if err != nil {
 		var notFound *db.NotFoundError
 		if errors.As(err, &notFound) {
@@ -149,10 +148,12 @@ func participantConversation(r *web.Request) (models.Conversation, *web.Response
 
 func messageResponse(message *models.Message) MessageResponse {
 	return MessageResponse{
-		ID:        message.ID,
-		Content:   message.Content,
-		Sender:    participantResponse(message.Sender),
-		CreatedAt: message.CreatedAt,
-		UpdatedAt: message.UpdatedAt,
+		ID:          message.ID,
+		Content:     message.Content,
+		Sender:      participantResponse(message.Sender),
+		DeliveredAt: message.DeliveredAt,
+		SeenAt:      message.SeenAt,
+		CreatedAt:   message.CreatedAt,
+		UpdatedAt:   message.UpdatedAt,
 	}
 }
