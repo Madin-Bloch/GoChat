@@ -1,6 +1,7 @@
 package conversations
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/events"
 	"app/models"
 )
@@ -46,34 +48,54 @@ func MessageStore(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	message := models.Message{
-		ConversationID: conversation.ID,
-		SenderID:       models.CurrentUser(r).ID,
-		Content:        strings.TrimSpace(form.Content),
-	}
-	if err := model.Create(r, &message); err != nil {
-		return web.Fail(err)
-	}
+	current := models.CurrentUser(r)
+	recipientID := conversation.OtherParticipantID(current.ID)
 
-	message, err = model.Query[models.Message]().
-		With("sender").
-		Find(r, message.ID)
+	var message models.Message
+	err = db.Transaction(r, func(ctx context.Context) error {
+		message = models.Message{
+			ConversationID: conversation.ID,
+			SenderID:       current.ID,
+			Content:        strings.TrimSpace(form.Content),
+		}
+		if err := model.Create(ctx, &message); err != nil {
+			return err
+		}
+
+		message, err = model.Query[models.Message]().
+			With("sender").
+			Find(ctx, message.ID)
+		if err != nil {
+			return err
+		}
+
+		unreadCount, err := actions.UnreadCountForUser(ctx, conversation.ID, recipientID)
+		if err != nil {
+			return err
+		}
+
+		if err := event.Dispatch(broadcast.ToOthers(ctx), events.MessageCreated{
+			ID:             message.ID,
+			ConversationID: message.ConversationID,
+			Content:        message.Content,
+			Sender: events.Sender{
+				ID:    message.Sender.ID,
+				Name:  message.Sender.Name,
+				Email: message.Sender.Email,
+			},
+			CreatedAt: message.CreatedAt,
+			UpdatedAt: message.UpdatedAt,
+		}); err != nil {
+			return err
+		}
+
+		return event.Dispatch(ctx, events.UnreadCountUpdated{
+			UserID:         recipientID,
+			ConversationID: conversation.ID,
+			UnreadCount:    unreadCount,
+		})
+	})
 	if err != nil {
-		return web.Fail(err)
-	}
-
-	if err := event.Dispatch(broadcast.ToOthers(r), events.MessageCreated{
-		ID:             message.ID,
-		ConversationID: message.ConversationID,
-		Content:        message.Content,
-		Sender: events.Sender{
-			ID:    message.Sender.ID,
-			Name:  message.Sender.Name,
-			Email: message.Sender.Email,
-		},
-		CreatedAt: message.CreatedAt,
-		UpdatedAt: message.UpdatedAt,
-	}); err != nil {
 		return web.Fail(err)
 	}
 

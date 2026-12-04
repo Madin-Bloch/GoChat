@@ -6,24 +6,49 @@ import (
 	"strings"
 	"time"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 )
 
 type Message struct {
-	ID             int64     `json:"id"`
-	ConversationID int64     `json:"conversation_id"`
-	SenderID       int64     `json:"sender_id"`
-	Content        string    `json:"content"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID             int64      `json:"id"`
+	ConversationID int64      `json:"conversation_id"`
+	SenderID       int64      `json:"sender_id"`
+	Content        string     `json:"content"`
+	DeliveredAt    *time.Time `json:"delivered_at"`
+	SeenAt         *time.Time `json:"seen_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 
 	Conversation *Conversation `json:"conversation,omitzero" model:"belongs_to"`
 	Sender       *User         `json:"sender,omitzero" model:"belongs_to,foreign_key=sender_id"`
 }
 
 func (m *Message) Creating(ctx context.Context) error {
-	return m.validate(ctx)
+	conversation, err := m.validate(ctx)
+	if err != nil {
+		return err
+	}
+
+	recipientID := conversation.OtherParticipantID(m.SenderID)
+	now := date.Now(ctx)
+
+	_, err = db.Table("conversation_unread_counts").UpsertSet(ctx,
+		[]db.Values{{
+			"conversation_id": m.ConversationID,
+			"user_id":         recipientID,
+			"unread_count":    1,
+			"created_at":      now,
+			"updated_at":      now,
+		}},
+		[]string{"conversation_id", "user_id"},
+		db.Values{
+			"unread_count": db.Raw("conversation_unread_counts.unread_count + ?", db.Excluded("unread_count")),
+			"updated_at":   now,
+		},
+	)
+	return err
 }
 
 func (m *Message) Updating(ctx context.Context, values db.Values) error {
@@ -37,28 +62,29 @@ func (m *Message) Updating(ctx context.Context, values db.Values) error {
 		m.SenderID = senderID
 	}
 
-	return m.validate(ctx)
+	_, err := m.validate(ctx)
+	return err
 }
 
-func (m *Message) validate(ctx context.Context) error {
+func (m *Message) validate(ctx context.Context) (Conversation, error) {
 	m.Content = strings.TrimSpace(m.Content)
 	if m.Content == "" {
-		return fmt.Errorf("message content is required")
+		return Conversation{}, fmt.Errorf("message content is required")
 	}
 	if m.ConversationID == 0 {
-		return fmt.Errorf("conversation is required")
+		return Conversation{}, fmt.Errorf("conversation is required")
 	}
 	if m.SenderID == 0 {
-		return fmt.Errorf("message sender is required")
+		return Conversation{}, fmt.Errorf("message sender is required")
 	}
 
 	conversation, err := model.Find[Conversation](ctx, m.ConversationID)
 	if err != nil {
-		return fmt.Errorf("conversation is invalid: %w", err)
+		return Conversation{}, fmt.Errorf("conversation is invalid: %w", err)
 	}
 	if m.SenderID != conversation.ParticipantOneID && m.SenderID != conversation.ParticipantTwoID {
-		return fmt.Errorf("message sender must belong to the conversation")
+		return Conversation{}, fmt.Errorf("message sender must belong to the conversation")
 	}
 
-	return nil
+	return conversation, nil
 }

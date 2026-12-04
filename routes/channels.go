@@ -10,6 +10,7 @@ import (
 
 func Channels(channel *routing.Channels) {
 	channel.Private("conversations.{conversation}", authorizeConversation)
+	channel.Private("users.{user}", authorizeUser)
 }
 
 func authorizeConversation(r *web.Request) (bool, error) {
@@ -24,4 +25,18 @@ func authorizeConversation(r *web.Request) (bool, error) {
 	}
 
 	return conversation.ParticipantOneID == user.ID || conversation.ParticipantTwoID == user.ID, nil
+}
+
+func authorizeUser(r *web.Request) (bool, error) {
+	user := r.User[models.User]()
+	if user == nil {
+		return false, nil
+	}
+
+	userID, err := r.PathInt("user")
+	if err != nil {
+		return false, err
+	}
+
+	return userID == user.ID, nil
 }

@@ -8,6 +8,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/handlers/conversationreads"
 	"app/handlers/conversations"
 	"app/handlers/dashboard"
 	"app/handlers/registrations"
@@ -34,6 +35,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Get("", conversations.Index).Name("conversations.index")
 			route.Post("", conversations.Store).Name("conversations.store")
 			route.Get("/{conversation}", conversations.Show).Name("conversations.show")
+			route.Post("/{conversation}/read", conversationreads.Store).Name("conversation-reads.store")
 			route.Post("/{conversation}/messages", conversations.MessageStore).Name("conversation-messages.store")
 			route.Get("/{conversation}/messages", conversations.MessageIndex).Name("conversation-messages.index")
 		})

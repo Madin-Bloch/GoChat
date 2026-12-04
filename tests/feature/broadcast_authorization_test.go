@@ -66,3 +66,23 @@ func TestGuestCannotAuthorizePrivateConversationChannel(t *testing.T) {
 		"channel_name": "private-conversations." + formatID(conversation.ID),
 	}).AssertForbidden()
 }
+
+func TestUserChannelAuthorizationAllowsOnlyMatchingUser(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"BROADCAST_CONNECTION": "reverb",
+		"REVERB_APP_ID":        "chatgo-test",
+		"REVERB_APP_KEY":       "chatgo-test-key",
+		"REVERB_APP_SECRET":    "chatgo-test-secret",
+	}))
+	user := client.Create(factories.User)
+	other := client.Create(factories.User)
+
+	body := map[string]any{
+		"socket_id":    "1234.5678",
+		"channel_name": "private-users." + formatID(user.ID),
+	}
+
+	client.ActingAs(&user).PostJSON("/broadcasting/auth", body).AssertStatus(http.StatusOK)
+	client.ActingAs(&other).PostJSON("/broadcasting/auth", body).AssertForbidden()
+	client.PostJSON("/broadcasting/auth", body).AssertForbidden()
+}
