@@ -25,9 +25,10 @@ type Message struct {
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
 
-	Conversation *Conversation `json:"conversation,omitzero" model:"belongs_to"`
-	Sender       *User         `json:"sender,omitzero" model:"belongs_to,foreign_key=sender_id"`
-	ReplyTo      *Message      `json:"reply_to,omitzero" model:"belongs_to,foreign_key=reply_to_message_id"`
+	Conversation *Conversation     `json:"conversation,omitzero" model:"belongs_to"`
+	Sender       *User             `json:"sender,omitzero" model:"belongs_to,foreign_key=sender_id"`
+	ReplyTo      *Message          `json:"reply_to,omitzero" model:"belongs_to,foreign_key=reply_to_message_id"`
+	Reactions    []MessageReaction `json:"reactions,omitzero" model:"has_many"`
 }
 
 func UpdateMessage(message *Message) auth.Ability[User] {

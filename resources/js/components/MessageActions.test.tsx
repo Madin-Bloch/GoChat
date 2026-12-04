@@ -3,50 +3,102 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import { DeleteMessageModal, MessageActionsMenu, MessageInlineEditor } from './MessageActions';
 
 describe('MessageActionsMenu', () => {
-    it('shows Reply, Edit, and Delete options for own non-deleted messages', () => {
+    it('renders a compact three-dot trigger when closed', () => {
         const html = renderToStaticMarkup(
-            <MessageActionsMenu own={true} visible={true} onReply={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} />,
+            <MessageActionsMenu
+                own={true}
+                visible={true}
+                open={false}
+                onToggleOpen={vi.fn()}
+                onClose={vi.fn()}
+                onReact={vi.fn()}
+                onReply={vi.fn()}
+                onEdit={vi.fn()}
+                onDeleteForMe={vi.fn()}
+                onDeleteForEveryone={vi.fn()}
+            />,
         );
 
-        expect(html).toContain('aria-label="Message actions"');
-        expect(html).toContain('aria-label="Reply to message"');
-        expect(html).toContain('aria-label="Edit message"');
-        expect(html).toContain('aria-label="Delete message"');
+        expect(html).toContain('aria-label="Message options"');
+        expect(html).toContain('aria-haspopup="menu"');
+        expect(html).toContain('aria-expanded="false"');
+        expect(html).not.toContain('role="menu"');
     });
 
-    it('shows Reply and Delete (for me) and hides Edit for incoming messages', () => {
+    it('opens popup menu with React, Reply, Edit, Delete for me, and Delete for everyone for own messages', () => {
         const html = renderToStaticMarkup(
-            <MessageActionsMenu own={false} visible={true} onReply={vi.fn()} onDelete={vi.fn()} />,
+            <MessageActionsMenu
+                own={true}
+                visible={true}
+                open={true}
+                onToggleOpen={vi.fn()}
+                onClose={vi.fn()}
+                onReact={vi.fn()}
+                onReply={vi.fn()}
+                onEdit={vi.fn()}
+                onDeleteForMe={vi.fn()}
+                onDeleteForEveryone={vi.fn()}
+            />,
         );
 
-        expect(html).toContain('aria-label="Reply to message"');
-        expect(html).toContain('aria-label="Delete message"');
-        expect(html).not.toContain('aria-label="Edit message"');
+        expect(html).toContain('role="menu"');
+        expect(html).toContain('>React<');
+        expect(html).toContain('>Reply<');
+        expect(html).toContain('>Edit<');
+        expect(html).toContain('>Delete for me<');
+        expect(html).toContain('>Delete for everyone<');
     });
 
-    it('hides Reply and Edit on messages already deleted for everyone', () => {
+    it('hides Edit and Delete for everyone for incoming messages', () => {
+        const html = renderToStaticMarkup(
+            <MessageActionsMenu
+                own={false}
+                visible={true}
+                open={true}
+                onToggleOpen={vi.fn()}
+                onClose={vi.fn()}
+                onReact={vi.fn()}
+                onReply={vi.fn()}
+                onDeleteForMe={vi.fn()}
+            />,
+        );
+
+        expect(html).toContain('>React<');
+        expect(html).toContain('>Reply<');
+        expect(html).toContain('>Delete for me<');
+        expect(html).not.toContain('>Edit<');
+        expect(html).not.toContain('>Delete for everyone<');
+    });
+
+    it('shows only Delete for me on messages already deleted for everyone', () => {
         const html = renderToStaticMarkup(
             <MessageActionsMenu
                 own={true}
                 deleted={true}
                 visible={true}
+                open={true}
+                onToggleOpen={vi.fn()}
+                onClose={vi.fn()}
+                onReact={vi.fn()}
                 onReply={vi.fn()}
                 onEdit={vi.fn()}
-                onDelete={vi.fn()}
+                onDeleteForMe={vi.fn()}
             />,
         );
 
-        expect(html).not.toContain('aria-label="Reply to message"');
-        expect(html).not.toContain('aria-label="Edit message"');
-        expect(html).toContain('aria-label="Delete message"');
+        expect(html).not.toContain('>React<');
+        expect(html).not.toContain('>Reply<');
+        expect(html).not.toContain('>Edit<');
+        expect(html).not.toContain('>Delete for everyone<');
+        expect(html).toContain('>Delete for me<');
     });
 });
 
 describe('MessageInlineEditor', () => {
-    it('renders existing content in an editable input with Save and Cancel actions', () => {
+    it('renders existing content in a compact inline input with Save and Cancel actions', () => {
         const html = renderToStaticMarkup(
             <MessageInlineEditor
-                draft="Original text to edit"
+                draft="Original text"
                 saving={false}
                 error={null}
                 onChange={vi.fn()}
@@ -56,7 +108,8 @@ describe('MessageInlineEditor', () => {
         );
 
         expect(html).toContain('aria-label="Edit message content"');
-        expect(html).toContain('Original text to edit');
+        expect(html).toContain('rows="1"');
+        expect(html).toContain('Original text');
         expect(html).toContain('>Save<');
         expect(html).toContain('>Cancel<');
     });
@@ -92,9 +145,10 @@ describe('MessageInlineEditor', () => {
 });
 
 describe('DeleteMessageModal', () => {
-    it('shows both Delete for me and Delete for everyone for own messages', () => {
+    it('confirms Delete for everyone when opened in everyone mode', () => {
         const html = renderToStaticMarkup(
             <DeleteMessageModal
+                mode="everyone"
                 own={true}
                 messageContent="Message to remove"
                 deletingMode={null}
@@ -106,16 +160,17 @@ describe('DeleteMessageModal', () => {
         );
 
         expect(html).toContain('role="dialog"');
-        expect(html).toContain('Delete message?');
+        expect(html).toContain('Delete for everyone?');
         expect(html).toContain('Message to remove');
         expect(html).toContain('>Cancel<');
-        expect(html).toContain('>Delete for me<');
         expect(html).toContain('>Delete for everyone<');
+        expect(html).not.toContain('>Delete for me<');
     });
 
-    it('shows only Delete for me on incoming messages', () => {
+    it('confirms Delete for me when opened in me mode', () => {
         const html = renderToStaticMarkup(
             <DeleteMessageModal
+                mode="me"
                 own={false}
                 messageContent="Incoming text"
                 deletingMode={null}
@@ -125,6 +180,7 @@ describe('DeleteMessageModal', () => {
             />,
         );
 
+        expect(html).toContain('Delete for you?');
         expect(html).toContain('>Delete for me<');
         expect(html).not.toContain('>Delete for everyone<');
     });
@@ -132,6 +188,7 @@ describe('DeleteMessageModal', () => {
     it('renders placeholder preview when already deleted for everyone and handles errors', () => {
         const html = renderToStaticMarkup(
             <DeleteMessageModal
+                mode="me"
                 own={true}
                 alreadyDeletedForEveryone={true}
                 messageContent=""
@@ -147,6 +204,5 @@ describe('DeleteMessageModal', () => {
         expect(html).toContain('disabled=""');
         expect(html).toContain('role="alert"');
         expect(html).toContain('Unable to delete message.');
-        expect(html).not.toContain('Delete for everyone');
     });
 });

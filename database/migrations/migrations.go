@@ -14,4 +14,5 @@ var All = []db.Migration{
 	{Name: "2026_12_04_000003_add_reply_to_message_id_to_messages_table", Run: addReplyToMessageIDToMessagesTable},
 	{Name: "2026_12_04_000004_add_edited_at_to_messages_table", Run: addEditedAtToMessagesTable},
 	{Name: "2026_12_04_000005_add_message_deletions", Run: addMessageDeletions},
+	{Name: "2026_12_04_000006_create_message_reactions_table", Run: createMessageReactionsTable},
 }

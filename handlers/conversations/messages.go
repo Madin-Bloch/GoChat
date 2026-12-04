@@ -53,17 +53,18 @@ type ReplyMessageResponse struct {
 }
 
 type MessageResponse struct {
-	ID               int64                 `json:"id"`
-	Content          string                `json:"content"`
-	Sender           ParticipantResponse   `json:"sender"`
-	ReplyToMessageID *int64                `json:"reply_to_message_id"`
-	ReplyTo          *ReplyMessageResponse `json:"reply_to"`
-	DeliveredAt      *time.Time            `json:"delivered_at"`
-	SeenAt           *time.Time            `json:"seen_at"`
-	EditedAt         *time.Time            `json:"edited_at"`
-	DeletedAt        *time.Time            `json:"deleted_at"`
-	CreatedAt        time.Time             `json:"created_at"`
-	UpdatedAt        time.Time             `json:"updated_at"`
+	ID               int64                    `json:"id"`
+	Content          string                   `json:"content"`
+	Sender           ParticipantResponse      `json:"sender"`
+	ReplyToMessageID *int64                   `json:"reply_to_message_id"`
+	ReplyTo          *ReplyMessageResponse    `json:"reply_to"`
+	Reactions        []events.ReactionSummary `json:"reactions"`
+	DeliveredAt      *time.Time               `json:"delivered_at"`
+	SeenAt           *time.Time               `json:"seen_at"`
+	EditedAt         *time.Time               `json:"edited_at"`
+	DeletedAt        *time.Time               `json:"deleted_at"`
+	CreatedAt        time.Time                `json:"created_at"`
+	UpdatedAt        time.Time                `json:"updated_at"`
 }
 
 func MessageStore(r *web.Request) *web.Response {
@@ -112,6 +113,7 @@ func MessageStore(r *web.Request) *web.Response {
 			Sender:           eventSender(message.Sender),
 			ReplyToMessageID: message.ReplyToMessageID,
 			ReplyTo:          eventReplyMessage(message.ReplyTo),
+			Reactions:        []events.ReactionSummary{},
 			DeliveredAt:      message.DeliveredAt,
 			SeenAt:           message.SeenAt,
 			EditedAt:         message.EditedAt,
@@ -158,8 +160,12 @@ func MessageIndex(r *web.Request) *web.Response {
 	}
 
 	items := messages.Items()
+	messageIDs := make([]int64, 0, len(items))
 	replyIDs := make([]int64, 0, len(items))
 	for i := range items {
+		if items[i].DeletedAt == nil {
+			messageIDs = append(messageIDs, items[i].ID)
+		}
 		if items[i].ReplyToMessageID != nil {
 			replyIDs = append(replyIDs, *items[i].ReplyToMessageID)
 		}
@@ -170,8 +176,13 @@ func MessageIndex(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	reactionsByMessage, err := actions.ReactionsForMessages(r, messageIDs)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return web.JSON(messages.Map(func(message models.Message) MessageResponse {
-		return messageResponseForUser(&message, hiddenReplies)
+		return messageResponseForUser(&message, hiddenReplies, reactionsByMessage[message.ID])
 	}))
 }
 
@@ -199,6 +210,7 @@ func MessageUpdate(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	var reactions []events.ReactionSummary
 	err = db.Transaction(r, func(ctx context.Context) error {
 		now := date.Now(ctx)
 		if err := model.Update(ctx, &message, db.Values{
@@ -216,6 +228,11 @@ func MessageUpdate(r *web.Request) *web.Response {
 		}
 		message = loaded
 
+		reactions, err = actions.ReactionsForMessage(ctx, message.ID)
+		if err != nil {
+			return err
+		}
+
 		return event.Dispatch(broadcast.ToOthers(ctx), events.MessageUpdated{
 			ID:               message.ID,
 			ConversationID:   message.ConversationID,
@@ -223,6 +240,7 @@ func MessageUpdate(r *web.Request) *web.Response {
 			Sender:           eventSender(message.Sender),
 			ReplyToMessageID: message.ReplyToMessageID,
 			ReplyTo:          eventReplyMessage(message.ReplyTo),
+			Reactions:        reactions,
 			DeliveredAt:      message.DeliveredAt,
 			SeenAt:           message.SeenAt,
 			EditedAt:         message.EditedAt,
@@ -235,7 +253,7 @@ func MessageUpdate(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.JSON(messageResponse(&message))
+	return web.JSON(messageResponseForUser(&message, nil, reactions))
 }
 
 func MessageDestroy(r *web.Request) *web.Response {
@@ -271,6 +289,12 @@ func MessageDestroy(r *web.Request) *web.Response {
 			"content":    "",
 			"deleted_at": now,
 		}); err != nil {
+			return err
+		}
+
+		if _, err := db.Table("message_reactions").
+			WhereEq("message_id", message.ID).
+			Delete(ctx); err != nil {
 			return err
 		}
 
@@ -361,10 +385,18 @@ func participantConversation(r *web.Request) (models.Conversation, *web.Response
 }
 
 func messageResponse(message *models.Message) MessageResponse {
-	return messageResponseForUser(message, nil)
+	return messageResponseForUser(message, nil, nil)
 }
 
-func messageResponseForUser(message *models.Message, hiddenReplyIDs map[int64]bool) MessageResponse {
+func messageResponseForUser(
+	message *models.Message,
+	hiddenReplyIDs map[int64]bool,
+	reactions []events.ReactionSummary,
+) MessageResponse {
+	if reactions == nil {
+		reactions = []events.ReactionSummary{}
+	}
+
 	if message.DeletedAt != nil {
 		return MessageResponse{
 			ID:               message.ID,
@@ -372,6 +404,7 @@ func messageResponseForUser(message *models.Message, hiddenReplyIDs map[int64]bo
 			Sender:           participantResponse(message.Sender),
 			ReplyToMessageID: message.ReplyToMessageID,
 			ReplyTo:          nil,
+			Reactions:        []events.ReactionSummary{},
 			DeliveredAt:      message.DeliveredAt,
 			SeenAt:           message.SeenAt,
 			EditedAt:         nil,
@@ -402,6 +435,7 @@ func messageResponseForUser(message *models.Message, hiddenReplyIDs map[int64]bo
 		Sender:           participantResponse(message.Sender),
 		ReplyToMessageID: message.ReplyToMessageID,
 		ReplyTo:          replyTo,
+		Reactions:        reactions,
 		DeliveredAt:      message.DeliveredAt,
 		SeenAt:           message.SeenAt,
 		EditedAt:         message.EditedAt,

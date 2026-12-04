@@ -7,10 +7,12 @@ import {
     MessageReplyQuote,
     ReplyComposerBar,
     applyDeletedForEveryoneMessage,
+    applyMessageReactions,
     applyUpdatedMessage,
     buildMessagePayload,
     isMessageDeleted,
     isMessageEdited,
+    myReactionForMessage,
     normalizeBroadcastMessage,
     removeDeletedMessage,
     replySenderLabel,
@@ -184,6 +186,15 @@ describe('MessageReply helpers', () => {
         expect(afterEveryone[0].content).toBe('');
         expect(afterEveryone[1].reply_to?.content).toBe('');
         expect(afterEveryone[1].reply_to?.deleted_at).toBe('2026-12-04T12:10:00Z');
+    });
+
+    it('updates message reactions and finds the current user reaction', () => {
+        const msg = makeMessage({ id: 10, content: 'Nice!', sender: alice, reactions: [] });
+        const updated = applyMessageReactions([msg], 10, [{ emoji: '🔥', count: 2, user_ids: [1, 2] }]);
+
+        expect(updated[0].reactions).toHaveLength(1);
+        expect(myReactionForMessage(updated[0], 1)).toBe('🔥');
+        expect(myReactionForMessage(updated[0], 99)).toBeNull();
     });
 });
 

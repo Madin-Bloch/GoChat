@@ -6,6 +6,12 @@ export interface ChatParticipant {
     last_seen_at: string | null;
 }
 
+export interface ReactionSummary {
+    emoji: string;
+    count: number;
+    user_ids: number[];
+}
+
 export interface ReplyMessagePreview {
     id: number;
     content: string;
@@ -20,6 +26,7 @@ export interface ChatMessage {
     sender: ChatParticipant;
     reply_to_message_id?: number | null;
     reply_to?: ReplyMessagePreview | null;
+    reactions?: ReactionSummary[];
     delivered_at: string | null;
     seen_at: string | null;
     edited_at?: string | null;
@@ -50,6 +57,16 @@ export function isMessageDeleted(message: Pick<ChatMessage, 'deleted_at'>): bool
     return message.deleted_at !== null && message.deleted_at !== undefined && message.deleted_at !== '';
 }
 
+export function myReactionForMessage(message: Pick<ChatMessage, 'reactions'>, currentUserId: number): string | null {
+    const reactions = message.reactions ?? [];
+    for (const reaction of reactions) {
+        if (reaction.user_ids.includes(currentUserId)) {
+            return reaction.emoji;
+        }
+    }
+    return null;
+}
+
 export function normalizeBroadcastMessage(incoming: BroadcastChatMessage): ChatMessage {
     return {
         id: incoming.id,
@@ -57,6 +74,7 @@ export function normalizeBroadcastMessage(incoming: BroadcastChatMessage): ChatM
         sender: incoming.sender,
         reply_to_message_id: incoming.reply_to_message_id ?? null,
         reply_to: incoming.reply_to ?? null,
+        reactions: incoming.reactions ?? [],
         delivered_at: incoming.delivered_at,
         seen_at: incoming.seen_at,
         edited_at: incoming.edited_at ?? null,
@@ -75,6 +93,7 @@ export function applyUpdatedMessage(messages: ChatMessage[], updated: ChatMessag
                 deleted_at: updated.deleted_at ?? message.deleted_at ?? null,
                 reply_to_message_id: updated.reply_to_message_id ?? message.reply_to_message_id ?? null,
                 reply_to: updated.reply_to !== undefined ? updated.reply_to : message.reply_to,
+                reactions: updated.reactions ?? message.reactions ?? [],
                 delivered_at: updated.delivered_at ?? message.delivered_at,
                 seen_at: updated.seen_at ?? message.seen_at,
             };
@@ -94,6 +113,14 @@ export function applyUpdatedMessage(messages: ChatMessage[], updated: ChatMessag
     });
 }
 
+export function applyMessageReactions(
+    messages: ChatMessage[],
+    messageId: number,
+    reactions: ReactionSummary[],
+): ChatMessage[] {
+    return messages.map((message) => (message.id === messageId ? { ...message, reactions } : message));
+}
+
 export function applyDeletedForEveryoneMessage(messages: ChatMessage[], deletedMessage: ChatMessage): ChatMessage[] {
     const deletedAt = deletedMessage.deleted_at ?? new Date().toISOString();
 
@@ -105,6 +132,7 @@ export function applyDeletedForEveryoneMessage(messages: ChatMessage[], deletedM
                 edited_at: null,
                 deleted_at: deletedAt,
                 reply_to: null,
+                reactions: [],
             };
         }
 

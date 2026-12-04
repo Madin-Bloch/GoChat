@@ -121,6 +121,110 @@ func HiddenMessageIDsForUser(ctx context.Context, userID int64, messageIDs []int
 	return hidden, nil
 }
 
+func ReactionsForMessage(ctx context.Context, messageID int64) ([]events.ReactionSummary, error) {
+	byMessage, err := ReactionsForMessages(ctx, []int64{messageID})
+	if err != nil {
+		return nil, err
+	}
+	if list, ok := byMessage[messageID]; ok {
+		return list, nil
+	}
+	return []events.ReactionSummary{}, nil
+}
+
+func ReactionsForMessages(ctx context.Context, messageIDs []int64) (map[int64][]events.ReactionSummary, error) {
+	result := make(map[int64][]events.ReactionSummary, len(messageIDs))
+	if len(messageIDs) == 0 {
+		return result, nil
+	}
+
+	reactions, err := model.Query[models.MessageReaction]().
+		WhereIn("message_id", messageIDs).
+		OrderBy("created_at").
+		OrderBy("id").
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	type emojiIndex map[string]int
+	indices := make(map[int64]emojiIndex)
+
+	for i := range reactions {
+		reaction := reactions[i]
+		byEmoji, ok := indices[reaction.MessageID]
+		if !ok {
+			byEmoji = make(emojiIndex)
+			indices[reaction.MessageID] = byEmoji
+		}
+
+		idx, exists := byEmoji[reaction.Emoji]
+		if !exists {
+			idx = len(result[reaction.MessageID])
+			byEmoji[reaction.Emoji] = idx
+			result[reaction.MessageID] = append(result[reaction.MessageID], events.ReactionSummary{
+				Emoji:   reaction.Emoji,
+				Count:   0,
+				UserIDs: []int64{},
+			})
+		}
+
+		summary := &result[reaction.MessageID][idx]
+		summary.Count++
+		summary.UserIDs = append(summary.UserIDs, reaction.UserID)
+	}
+
+	return result, nil
+}
+
+type latestMessageIDRow struct {
+	ConversationID int64 `db:"conversation_id"`
+	LatestID       int64 `db:"latest_id"`
+}
+
+func LastMessagesForUser(ctx context.Context, userID int64, conversationIDs []int64) (map[int64]models.Message, error) {
+	result := make(map[int64]models.Message, len(conversationIDs))
+	if len(conversationIDs) == 0 {
+		return result, nil
+	}
+
+	hiddenForUser := db.Table("message_deletions").
+		Select("message_id").
+		WhereEq("user_id", userID)
+
+	latestRows, err := db.Table("messages").
+		Select("conversation_id").
+		SelectRaw("max(id) as latest_id").
+		WhereIn("conversation_id", conversationIDs).
+		WhereNotIn("id", hiddenForUser).
+		GroupBy("conversation_id").
+		Get[latestMessageIDRow](ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(latestRows) == 0 {
+		return result, nil
+	}
+
+	latestIDs := make([]int64, len(latestRows))
+	for i := range latestRows {
+		latestIDs[i] = latestRows[i].LatestID
+	}
+
+	messages, err := model.Query[models.Message]().
+		WhereIn("id", latestIDs).
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	for i := range messages {
+		result[messages[i].ConversationID] = messages[i]
+	}
+
+	return result, nil
+}
+
 func MarkConversationAsRead(ctx context.Context, conversationID, userID int64) error {
 	return db.Transaction(ctx, func(ctx context.Context) error {
 		now := date.Now(ctx)
